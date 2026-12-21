@@ -1,0 +1,52 @@
+name: Daily Notion Word of the Day
+
+on:
+  schedule:
+    # 00:30 UTC = 06:30 AM Asia/Dhaka (ready before 7:00 AM Dhaka reminder)
+    - cron: "30 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-notion-words
+  cancel-in-progress: false
+
+jobs:
+  publish-daily-words:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Generate 10 new words and update Notion page
+        env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NOTION_PAGE_ID: "43c5dbb3af6681af883ac13c433623f6"
+          GEMINI_MODEL: "gemini-3.5-flash-lite"
+        run: python generate_words.py
+
+      - name: Commit and push updated words_used.json and day_counter.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add words_used.json day_counter.json
+          if git diff --cached --quiet; then
+            echo "No state changes to commit."
+          else
+            DAY_LABEL=$(python -c 'import json; d=json.load(open("day_counter.json")); print(f"Day {d[\"next_day\"] - 1} ({d[\"last_run_date\"]})")')
+            git commit -m "chore: record ${DAY_LABEL} words"
+            git pull --rebase origin "${GITHUB_REF_NAME}"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
