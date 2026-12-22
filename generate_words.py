@@ -613,6 +613,11 @@ def parse_args() -> argparse.Namespace:
         default=os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL),
         help="Gemini model ID (default: gemini-2.5-flash).",
     )
+    parser.add_argument(
+        "--summary-file",
+        default="",
+        help="Optional path to write a JSON summary of this run for notifications.",
+    )
     return parser.parse_args()
 
 
@@ -662,25 +667,41 @@ def main() -> int:
     if args.dry_run:
         print(json.dumps({"day": day_number, "date": run_date, "words": daily_words}, indent=2, ensure_ascii=False))
         print(f"[Dry Run] Built {len(blocks)} Notion blocks; skipped Notion update and state save.")
-        return 0
+    else:
+        placement_msg = insert_blocks_into_notion(
+            notion_token=notion_token,
+            page_id=args.page_id,
+            blocks=blocks,
+            after_block_id=anchor_id,
+        )
+        print(f"[Notion] {placement_msg}")
 
-    placement_msg = insert_blocks_into_notion(
-        notion_token=notion_token,
-        page_id=args.page_id,
-        blocks=blocks,
-        after_block_id=anchor_id,
-    )
-    print(f"[Notion] {placement_msg}")
+        updated_words_used = words_used + [w["word"] for w in daily_words]
+        save_state(
+            words_used=updated_words_used,
+            next_day=day_number + 1,
+            run_date=run_date,
+        )
+        print(
+            f"[State] Saved Day {day_number} ({len(updated_words_used)} total words in words_used.json; next_day={day_number + 1})."
+        )
 
-    updated_words_used = words_used + [w["word"] for w in daily_words]
-    save_state(
-        words_used=updated_words_used,
-        next_day=day_number + 1,
-        run_date=run_date,
-    )
-    print(
-        f"[State] Saved Day {day_number} ({len(updated_words_used)} total words in words_used.json; next_day={day_number + 1})."
-    )
+    if args.summary_file:
+        must_use_words = [w["word"] for w in daily_words if w["must_use_today"]]
+        summary_payload = {
+            "day": day_number,
+            "date": run_date,
+            "dry_run": bool(args.dry_run),
+            "must_use_today": must_use_words,
+            "all_words": [w["word"] for w in daily_words],
+            "notion_url": f"https://www.notion.so/{args.page_id.replace('-', '')}",
+        }
+        Path(args.summary_file).write_text(
+            json.dumps(summary_payload, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        print(f"[Summary] Wrote run summary to {args.summary_file}.")
+
     return 0
 
 

@@ -11,9 +11,15 @@ on:
         required: false
         default: false
         type: boolean
+      notify_on_dry_run:
+        description: "Post GitHub Mobile notification even when dry_run is true (safe test)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
+  issues: write
 
 concurrency:
   group: daily-notion-words
@@ -42,9 +48,9 @@ jobs:
           GEMINI_MODEL: "gemini-flash-lite-latest"
         run: |
           if [ "${{ inputs.dry_run }}" = "true" ]; then
-            python generate_words.py --dry-run
+            python generate_words.py --dry-run --summary-file /tmp/run_summary.json
           else
-            python generate_words.py
+            python generate_words.py --summary-file /tmp/run_summary.json
           fi
 
       - name: Commit and push updated words_used.json and day_counter.json
@@ -61,3 +67,54 @@ jobs:
             git pull --rebase origin "${GITHUB_REF_NAME}"
             git push origin "HEAD:${GITHUB_REF_NAME}"
           fi
+
+      - name: Send GitHub Mobile notification
+        if: success() && (inputs.dry_run != true || inputs.notify_on_dry_run == true)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh label create daily-digest --color 0E8A16 --force -R "${GITHUB_REPOSITORY}"
+          ISSUE_NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state open --label daily-digest --limit 1 --json number --jq '.[0].number // empty')
+          if [ -z "${ISSUE_NUM}" ]; then
+            ISSUE_URL=$(gh issue create -R "${GITHUB_REPOSITORY}" \
+              --title "📚 Daily Word-of-the-Day Notifications" \
+              --label daily-digest \
+              --body "Pinned digest thread for daily Notion Word-of-the-Day push notifications.")
+            ISSUE_NUM="${ISSUE_URL##*/}"
+          fi
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          s = json.loads(Path("/tmp/run_summary.json").read_text(encoding="utf-8"))
+          owner = os.environ["GITHUB_REPOSITORY_OWNER"]
+          badge = " [DRY RUN]" if s.get("dry_run") else ""
+          must_use = ", ".join(f"`{w}`" for w in s["must_use_today"])
+          all_words = ", ".join(s["all_words"])
+          comment = (
+              f"🌅 Good morning @{owner}! **Day {s['day']} ({s['date']}){badge}** is ready in Notion.\n\n"
+              f"🎯 **Must use today:** {must_use}\n"
+              f"📝 **All 10 words:** {all_words}\n"
+              f"📖 **[Open Word of the Day in Notion →]({s['notion_url']})**\n"
+          )
+          Path("/tmp/comment.md").write_text(comment, encoding="utf-8")
+          PY
+          gh issue comment "${ISSUE_NUM}" -R "${GITHUB_REPOSITORY}" --body-file /tmp/comment.md
+
+      - name: Notify on workflow failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh label create daily-digest --color 0E8A16 --force -R "${GITHUB_REPOSITORY}"
+          ISSUE_NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state open --label daily-digest --limit 1 --json number --jq '.[0].number // empty')
+          if [ -z "${ISSUE_NUM}" ]; then
+            ISSUE_URL=$(gh issue create -R "${GITHUB_REPOSITORY}" \
+              --title "📚 Daily Word-of-the-Day Notifications" \
+              --label daily-digest \
+              --body "Pinned digest thread for daily Notion Word-of-the-Day push notifications.")
+            ISSUE_NUM="${ISSUE_URL##*/}"
+          fi
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          printf "⚠️ @%s Daily Word-of-the-Day workflow **failed**.\n\nInspect logs: %s\n" "${GITHUB_REPOSITORY_OWNER}" "${RUN_URL}" > /tmp/fail_comment.md
+          gh issue comment "${ISSUE_NUM}" -R "${GITHUB_REPOSITORY}" --body-file /tmp/fail_comment.md

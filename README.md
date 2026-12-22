@@ -42,6 +42,18 @@ GitHub Actions reads `NOTION_TOKEN` and `GEMINI_API_KEY` from encrypted **Reposi
 1. Go to the **Actions** tab of your GitHub repository.
 2. Click **Daily Notion Word of the Day** in the left sidebar.
 3. Click the **Run workflow** dropdown (on the right) → click the green **Run workflow** button.
+   - To test push notifications safely without updating Notion, enable both **`dry_run`** and **`notify_on_dry_run`**.
+
+---
+
+## GitHub Mobile Push Setup
+
+After each successful run (or on failure), `github-actions[bot]` posts a `@fahad-poran` digest comment on a single pinned issue (**`📚 Daily Word-of-the-Day Notifications`**, labeled `daily-digest`) with today's 3 **🔥 Must use today** words and a 1-tap link to Notion.
+
+To make sure push notifications arrive at **6:30 AM Asia/Dhaka**:
+1. Open the **GitHub Mobile** app → **Profile** → **Settings** → **Configure Notifications**.
+2. Confirm **Direct mentions** is enabled.
+3. Under **Working hours**, ensure notifications are allowed between **6:30 AM and 7:00 AM** Dhaka time.
 
 ---
 
