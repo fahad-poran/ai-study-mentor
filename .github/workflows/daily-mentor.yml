@@ -1,0 +1,108 @@
+name: Daily AI Study Mentor
+
+on:
+  schedule:
+    # 00:15 UTC = 06:15 AM Asia/Dhaka (+06:00)
+    - cron: "15 0 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Daily mentor mode"
+        required: true
+        default: "normal"
+        type: choice
+        options:
+          - normal
+          - minimum_day
+          - bonus
+      dry_run:
+        description: "Dry run only (read Notion & print plan without mutating Notion)"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: daily-study-mentor
+  cancel-in-progress: false
+
+permissions:
+  issues: write
+
+jobs:
+  run-daily-mentor:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run Daily AI Study Mentor
+        env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          NOTION_TOPICS_DB_ID: ${{ secrets.NOTION_TOPICS_DB_ID }}
+          NOTION_MODULES_DB_ID: ${{ secrets.NOTION_MODULES_DB_ID }}
+          NOTION_SESSIONS_DB_ID: ${{ secrets.NOTION_SESSIONS_DB_ID }}
+          NOTION_FLASHCARDS_DB_ID: ${{ secrets.NOTION_FLASHCARDS_DB_ID }}
+          NOTION_EXAMS_DB_ID: ${{ secrets.NOTION_EXAMS_DB_ID }}
+          NOTION_MENTOR_LOGS_DB_ID: ${{ secrets.NOTION_MENTOR_LOGS_DB_ID }}
+          NOTION_MENTOR_MEMORY_DB_ID: ${{ secrets.NOTION_MENTOR_MEMORY_DB_ID }}
+          AI_PROVIDER: ${{ vars.AI_PROVIDER || 'gemini' }}
+          AI_MODEL: ${{ vars.AI_MODEL || 'gemini-3-flash-preview' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          MENTOR_TIMEZONE: ${{ vars.MENTOR_TIMEZONE || 'Asia/Dhaka' }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          MODE="${{ inputs.mode || 'normal' }}"
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            python3 -m study_mentor run-daily --mode "${MODE}" --dry-run | tee /tmp/mentor_out.txt
+          else
+            python3 -m study_mentor run-daily --mode "${MODE}" | tee /tmp/mentor_out.txt
+          fi
+
+      - name: Send GitHub Mobile notification
+        if: success() && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh label create mentor-digest --color 1D76DB --force -R "${GITHUB_REPOSITORY}"
+          ISSUE_NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state open --label mentor-digest --limit 1 --json number --jq '.[0].number // empty')
+          if [ -z "${ISSUE_NUM}" ]; then
+            ISSUE_URL=$(gh issue create -R "${GITHUB_REPOSITORY}" \
+              --title "🧠 Daily AI Study Mentor Notifications" \
+              --label mentor-digest \
+              --body "Pinned digest thread for daily CS Mastery HQ Study Mentor push notifications.")
+            ISSUE_NUM="${ISSUE_URL##*/}"
+          fi
+          LAST_LINE=$(tail -n 1 /tmp/mentor_out.txt)
+          PAGE_ID=$(echo "${LAST_LINE}" | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | tr -d '-' || true)
+          NOTION_URL="https://www.notion.so/${PAGE_ID}"
+          printf "🧠 Good morning @%s! Today's **CS Mastery HQ** briefing is ready.\n\n%s\n\n📖 **[Open Daily Briefing in Notion →](%s)**\n" "${GITHUB_REPOSITORY_OWNER}" "${LAST_LINE}" "${NOTION_URL}" > /tmp/mentor_comment.md
+          gh issue comment "${ISSUE_NUM}" -R "${GITHUB_REPOSITORY}" --body-file /tmp/mentor_comment.md
+
+      - name: Notify on workflow failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh label create mentor-digest --color 1D76DB --force -R "${GITHUB_REPOSITORY}"
+          ISSUE_NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state open --label mentor-digest --limit 1 --json number --jq '.[0].number // empty')
+          if [ -z "${ISSUE_NUM}" ]; then
+            ISSUE_URL=$(gh issue create -R "${GITHUB_REPOSITORY}" \
+              --title "🧠 Daily AI Study Mentor Notifications" \
+              --label mentor-digest \
+              --body "Pinned digest thread for daily CS Mastery HQ Study Mentor push notifications.")
+            ISSUE_NUM="${ISSUE_URL##*/}"
+          fi
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          printf "⚠️ @%s Daily AI Study Mentor workflow **failed**.\n\nInspect logs: %s\n" "${GITHUB_REPOSITORY_OWNER}" "${RUN_URL}" > /tmp/mentor_fail.md
+          gh issue comment "${ISSUE_NUM}" -R "${GITHUB_REPOSITORY}" --body-file /tmp/mentor_fail.md

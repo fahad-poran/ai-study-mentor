@@ -1,0 +1,55 @@
+name: Weekly Mentor Memory Rollup
+
+on:
+  schedule:
+    # Sunday 16:00 UTC = 10:00 PM Asia/Dhaka (+06:00)
+    - cron: "0 16 * * 0"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run only (generate weekly profile without mutating Notion)"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: weekly-mentor-rollup
+  cancel-in-progress: false
+
+jobs:
+  run-weekly-rollup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run Weekly Rollup
+        env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          NOTION_TOPICS_DB_ID: ${{ secrets.NOTION_TOPICS_DB_ID }}
+          NOTION_MODULES_DB_ID: ${{ secrets.NOTION_MODULES_DB_ID }}
+          NOTION_SESSIONS_DB_ID: ${{ secrets.NOTION_SESSIONS_DB_ID }}
+          NOTION_FLASHCARDS_DB_ID: ${{ secrets.NOTION_FLASHCARDS_DB_ID }}
+          NOTION_EXAMS_DB_ID: ${{ secrets.NOTION_EXAMS_DB_ID }}
+          NOTION_MENTOR_LOGS_DB_ID: ${{ secrets.NOTION_MENTOR_LOGS_DB_ID }}
+          NOTION_MENTOR_MEMORY_DB_ID: ${{ secrets.NOTION_MENTOR_MEMORY_DB_ID }}
+          AI_PROVIDER: ${{ vars.AI_PROVIDER || 'gemini' }}
+          AI_MODEL: ${{ vars.AI_MODEL || 'gemini-3-flash-preview' }}
+          AI_WEEKLY_MODEL: ${{ vars.AI_WEEKLY_MODEL || '' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          MENTOR_TIMEZONE: ${{ vars.MENTOR_TIMEZONE || 'Asia/Dhaka' }}
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            python3 -m study_mentor run-weekly --dry-run
+          else
+            python3 -m study_mentor run-weekly
+          fi
