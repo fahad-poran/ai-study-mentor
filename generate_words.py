@@ -48,19 +48,21 @@ def http_json_request(
     except urllib.error.HTTPError as err:
         err_body = err.read().decode("utf-8", errors="replace")
         return err.code, err_body
+    except (TimeoutError, urllib.error.URLError) as err:
+        return 504, f"Request timeout or connection error: {err}"
 
 BASE_DIR = Path(__file__).resolve().parent
 WORDS_USED_FILE = BASE_DIR / "words_used.json"
 DAY_COUNTER_FILE = BASE_DIR / "day_counter.json"
 
 DEFAULT_NOTION_PAGE_ID = "43c5dbb3af6681af883ac13c433623f6"
-DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_GEMINI_MODEL = "gemini-flash-lite-latest"
 FALLBACK_GEMINI_MODELS = [
+    "gemini-flash-lite-latest",
     "gemini-3.5-flash-lite",
+    "gemini-flash-latest",
     "gemini-3.5-flash",
     "gemini-3.6-flash",
-    "gemini-flash-lite-latest",
-    "gemini-flash-latest",
 ]
 DHAKA_TZ = ZoneInfo("Asia/Dhaka")
 MAX_GENERATION_ATTEMPTS = 3
@@ -343,7 +345,7 @@ def call_gemini_json(prompt: str, api_key: str, model: str) -> str:
                 print(f"[Gemini] Used fallback model '{candidate}'.")
             return body_or_text
         last_status, last_body = status, body_or_text
-        if status in (404, 429, 503):
+        if status in (404, 429, 500, 502, 503, 504):
             print(
                 f"[Gemini] Model '{candidate}' unavailable (HTTP {status}); trying next fallback...",
                 file=sys.stderr,
