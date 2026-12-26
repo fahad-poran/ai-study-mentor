@@ -204,3 +204,35 @@ class WeeklyRollupResponse(BaseModel):
                 f"weekly_profile_summary must be under 200 words (got {len(words)})."
             )
         return value.strip()
+
+
+# ---------------------------------------------------------------------------
+# AI Exam Grading Contracts
+# ---------------------------------------------------------------------------
+
+
+class ExamQuestionGrade(BaseModel):
+    number: int = Field(ge=1)
+    question: str
+    user_answer: str = ""
+    verdict: Literal["Right", "Wrong", "Partial", "Unanswered"]
+    correct_answer: str = ""
+    why_wrong: str = ""
+    topic_hint: str = ""
+
+
+class ExamGradingResponse(BaseModel):
+    overall_summary: str
+    questions: list[ExamQuestionGrade]
+    weak_topics: list[str] = Field(default_factory=list)
+
+
+class ExamScoreSummary(BaseModel):
+    score_percent: float = Field(ge=0, le=100)
+    right_count: int = Field(ge=0)
+    partial_count: int = Field(ge=0)
+    wrong_count: int = Field(ge=0)
+    unanswered_count: int = Field(ge=0)
+    graded_count: int = Field(ge=0)
+    result: Literal["Pass", "Needs Review"]
+

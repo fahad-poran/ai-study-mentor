@@ -6,6 +6,8 @@ from datetime import date
 from typing import Any
 
 from study_mentor.schemas import (
+    ExamGradingResponse,
+    ExamScoreSummary,
     FlashcardItem,
     MentorPlanResponse,
     ModuleItem,
@@ -434,3 +436,118 @@ def render_briefing_markdown(
             lines.append(f"- **[{q_label}]** {q.question} *(Hint: {q.hint})*")
 
     return "\n".join(lines)
+
+
+def _heading_3(text: str) -> dict[str, Any]:
+    return {
+        "object": "block",
+        "type": "heading_3",
+        "heading_3": {"rich_text": [_rich_text(text)]},
+    }
+
+
+def render_exam_grading_blocks(
+    *,
+    exam_title: str,
+    grading: ExamGradingResponse,
+    summary: ExamScoreSummary,
+    run_date: date,
+    marker_heading: str = "AI Grading Report",
+) -> list[dict[str, Any]]:
+    """Render Notion blocks for the AI Grading Report appended to an exam page.
+
+    For Wrong and Partial answers, Correct answer is ALWAYS rendered before Why you were wrong.
+    """
+    weak_str = ", ".join(grading.weak_topics) if grading.weak_topics else "None flagged"
+    callout_color = (
+        "green_background"
+        if summary.result == "Pass"
+        else "red_background"
+        if summary.score_percent < 50
+        else "yellow_background"
+    )
+    blocks: list[dict[str, Any]] = [
+        _heading_2(marker_heading),
+        _callout(
+            "📊",
+            f"{exam_title} — Score: {summary.score_percent}/100 ({summary.result}) | Graded: {run_date.isoformat()}\n"
+            f"✅ Right: {summary.right_count} · 🟡 Partial: {summary.partial_count} · "
+            f"❌ Wrong: {summary.wrong_count} · ⬜ Unanswered: {summary.unanswered_count}\n"
+            f"Weak topics: {weak_str}",
+            color=callout_color,
+        ),
+        _paragraph(grading.overall_summary, bold_prefix="Summary: "),
+    ]
+
+    for q in grading.questions:
+        if q.verdict == "Right":
+            icon = "✅"
+        elif q.verdict == "Partial":
+            icon = "🟡"
+        elif q.verdict == "Wrong":
+            icon = "❌"
+        else:
+            icon = "⬜"
+
+        blocks.append(_heading_3(f"{icon} Q{q.number}: {q.question} — {q.verdict}"))
+        if q.user_answer.strip():
+            blocks.append(_bullet(q.user_answer.strip(), bold_prefix="Your answer: "))
+        else:
+            blocks.append(_bullet("No answer provided.", bold_prefix="Your answer: "))
+
+        if q.verdict in ("Wrong", "Partial"):
+            # STRICT ORDER: Correct answer FIRST, then Why you were wrong.
+            blocks.append(
+                _bullet_parts(
+                    [
+                        _rich_text("Correct answer: ", bold=True, color="green"),
+                        _rich_text(q.correct_answer.strip()),
+                    ]
+                )
+            )
+            blocks.append(
+                _bullet_parts(
+                    [
+                        _rich_text("Why you were wrong: ", bold=True, color="red"),
+                        _rich_text(q.why_wrong.strip()),
+                    ]
+                )
+            )
+        elif q.verdict == "Right" and q.correct_answer.strip():
+            blocks.append(_bullet(q.correct_answer.strip(), bold_prefix="Note: "))
+
+    return blocks
+
+
+def render_exam_grading_markdown(
+    *,
+    exam_title: str,
+    grading: ExamGradingResponse,
+    summary: ExamScoreSummary,
+    run_date: date,
+    marker_heading: str = "AI Grading Report",
+) -> str:
+    """Render readable Markdown grading report for --dry-run stdout."""
+    weak_str = ", ".join(grading.weak_topics) if grading.weak_topics else "None flagged"
+    lines: list[str] = [
+        f"## {marker_heading}",
+        f"- **Exam:** {exam_title} | **Graded:** {run_date.isoformat()}",
+        f"- **Score:** {summary.score_percent}/100 ({summary.result})",
+        f"- **Breakdown:** ✅ Right: {summary.right_count} · 🟡 Partial: {summary.partial_count} · ❌ Wrong: {summary.wrong_count} · ⬜ Unanswered: {summary.unanswered_count}",
+        f"- **Weak topics:** {weak_str}",
+        f"- **Summary:** {grading.overall_summary}",
+        "",
+    ]
+    for q in grading.questions:
+        icon = {"Right": "✅", "Partial": "🟡", "Wrong": "❌"}.get(q.verdict, "⬜")
+        lines.append(f"### {icon} Q{q.number}: {q.question} — {q.verdict}")
+        ans = q.user_answer.strip() or "No answer provided."
+        lines.append(f"- **Your answer:** {ans}")
+        if q.verdict in ("Wrong", "Partial"):
+            lines.append(f"- **Correct answer:** {q.correct_answer.strip()}")
+            lines.append(f"- **Why you were wrong:** {q.why_wrong.strip()}")
+        elif q.verdict == "Right" and q.correct_answer.strip():
+            lines.append(f"- **Note:** {q.correct_answer.strip()}")
+        lines.append("")
+    return "\n".join(lines).strip()
+

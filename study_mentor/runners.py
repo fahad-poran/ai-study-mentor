@@ -20,9 +20,15 @@ from study_mentor.engine import (
     resolve_effective_mode,
     resolve_point_cap,
 )
-from study_mentor.notion_client import NotionClient
+from study_mentor.exam_grader import compute_exam_score, select_exams_to_grade
+from study_mentor.notion_client import NotionClient, extract_blocks_text
 from study_mentor.notifier import format_morning_message, send_notifications
-from study_mentor.renderer import render_briefing_blocks, render_briefing_markdown
+from study_mentor.renderer import (
+    render_briefing_blocks,
+    render_briefing_markdown,
+    render_exam_grading_blocks,
+    render_exam_grading_markdown,
+)
 from study_mentor.schemas import (
     DailyMentorLogItem,
     ScoreBreakdown,
@@ -448,3 +454,74 @@ def run_weekly(
     )
     print(f"[Done] Updated Mentor Memory Weekly Student Profile ({today.isoformat()}).")
     return 0
+
+
+def run_grade_exams(
+    config: MentorConfig,
+    notion: NotionClient,
+    ai_client: AIClient,
+    *,
+    exam_id: str = "",
+    include_all: bool = False,
+    dry_run: bool = False,
+) -> int:
+    """Read Weekly Exams pages, grade answers with AI, and append AI Grading Report."""
+    today = datetime.now(config.tz).date()
+    exams = notion.fetch_weekly_exams(config.exams_db_id)
+    targets = select_exams_to_grade(
+        exams, exam_id=exam_id, include_all=include_all
+    )
+    if not targets:
+        print("No matching exams to grade (use --all or --exam-id to re-grade).")
+        return 0
+
+    graded_count = 0
+    for exam in targets:
+        blocks = notion.fetch_page_blocks(exam.id)
+        page_text = extract_blocks_text(blocks, stop_at_heading="AI Grading Report")
+        if not page_text.strip():
+            print(f"[Skip] Exam '{exam.title}' ({exam.id}) has no content.")
+            continue
+
+        grading = ai_client.grade_exam_page(
+            exam_title=exam.title,
+            page_text=page_text,
+        )
+        summary = compute_exam_score(grading, count_unanswered_as_wrong=False)
+
+        if dry_run:
+            md = render_exam_grading_markdown(
+                exam_title=exam.title,
+                grading=grading,
+                summary=summary,
+                run_date=today,
+            )
+            print(md)
+            print("\n[Dry Run] Skipped Notion exam page and database updates.\n")
+        else:
+            report_blocks = render_exam_grading_blocks(
+                exam_title=exam.title,
+                grading=grading,
+                summary=summary,
+                run_date=today,
+            )
+            notion.replace_or_append_grading_section(
+                exam.id, report_blocks, marker_heading="AI Grading Report"
+            )
+            notion.update_weekly_exam_grade(
+                config.exams_db_id,
+                exam.id,
+                score=summary.score_percent,
+                result=summary.result,
+                weak_topics=grading.weak_topics,
+            )
+            print(
+                f"[Done] Graded '{exam.title}' -> {summary.score_percent}/100 ({summary.result}) "
+                f"[R:{summary.right_count} P:{summary.partial_count} W:{summary.wrong_count} U:{summary.unanswered_count}]"
+            )
+        graded_count += 1
+
+    if graded_count == 0:
+        print("No non-empty exam pages were graded.")
+    return 0
+

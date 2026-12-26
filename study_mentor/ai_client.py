@@ -12,7 +12,11 @@ from pydantic import ValidationError
 
 from study_mentor.config import FALLBACK_GEMINI_MODELS, MentorConfig
 from study_mentor.http_client import http_json_request
-from study_mentor.schemas import MentorPlanResponse, WeeklyRollupResponse
+from study_mentor.schemas import (
+    ExamGradingResponse,
+    MentorPlanResponse,
+    WeeklyRollupResponse,
+)
 
 
 class AIValidationError(RuntimeError):
@@ -244,6 +248,53 @@ class AIClient:
             f"AI weekly rollup failed validation after 1 retry: {last_err}"
         )
 
+    def grade_exam_page(
+        self,
+        *,
+        exam_title: str,
+        page_text: str,
+    ) -> ExamGradingResponse:
+        if not page_text.strip():
+            raise AIValidationError(f"Exam page '{exam_title}' is empty.")
+
+        base_prompt = _build_exam_grading_prompt(
+            exam_title=exam_title, page_text=page_text
+        )
+        feedback: str | None = None
+        last_err: Exception | None = None
+
+        for attempt in range(2):  # initial attempt + 1 retry
+            prompt = (
+                base_prompt
+                if feedback is None
+                else f"{base_prompt}\n\nCORRECTION REQUIRED FROM PREVIOUS ATTEMPT:\n{feedback}"
+            )
+            try:
+                raw = self._llm_fn(
+                    prompt,
+                    provider=self.config.ai_provider,
+                    model=self.config.ai_model,
+                    gemini_api_key=self.config.gemini_api_key,
+                    openai_api_key=self.config.openai_api_key,
+                )
+                cleaned = extract_json_text(raw)
+                grading = ExamGradingResponse.model_validate_json(cleaned)
+                _validate_exam_grading(grading)
+                return grading
+            except (ValidationError, ValueError, json.JSONDecodeError, KeyError) as err:
+                last_err = err
+                feedback = str(err)
+                print(
+                    f"[AI] Exam grading validation failed (attempt {attempt + 1}/2): {err}",
+                    file=sys.stderr,
+                )
+            except AIValidationError:
+                raise
+
+        raise AIValidationError(
+            f"AI exam grading failed validation after 1 retry: {last_err}"
+        )
+
 
 def _build_daily_prompt(
     payload: dict[str, Any], *, point_cap: int, mode: str
@@ -316,3 +367,60 @@ Output ONLY valid JSON matching this schema:
 
 WEEKLY DATA:
 {json.dumps(payload, ensure_ascii=False, indent=2)}"""
+
+
+def _validate_exam_grading(grading: ExamGradingResponse) -> None:
+    if not grading.questions:
+        raise ValueError("Exam grading must contain at least 1 question.")
+    for q in grading.questions:
+        if q.verdict in ("Wrong", "Partial"):
+            if not q.correct_answer.strip():
+                raise ValueError(
+                    f"Question {q.number} is marked '{q.verdict}' but is missing 'correct_answer'."
+                )
+            if not q.why_wrong.strip():
+                raise ValueError(
+                    f"Question {q.number} is marked '{q.verdict}' but is missing 'why_wrong'."
+                )
+
+
+def _build_exam_grading_prompt(*, exam_title: str, page_text: str) -> str:
+    return f"""You are a strict, fair Computer Science examiner grading a student's Notion exam page.
+Read every question on the page and pair it with the student's written or selected answer (answers may appear below questions, after "Answer:", inside toggles, bullets, or checked checkboxes `[x]`).
+
+RULES:
+1. Return one entry in `questions` for every exam question found on the page, numbered in order starting from 1.
+2. Assign `verdict` strictly as one of: `"Right"`, `"Wrong"`, `"Partial"`, or `"Unanswered"`.
+   - Use `"Unanswered"` if the student wrote no answer for that question.
+   - Use `"Right"` only when the core concept is accurate and complete.
+   - Use `"Partial"` when the answer is partly right but misses an important detail.
+   - Use `"Wrong"` when the answer is factually incorrect or misses the main concept.
+3. For EVERY `"Wrong"` or `"Partial"` question:
+   - `correct_answer` MUST contain the clear, concise correct answer (this will be shown to the student FIRST).
+   - `why_wrong` MUST clearly explain WHY the student's answer is wrong or incomplete (addressing their actual wording/misconception).
+4. For `"Right"` questions, keep `correct_answer` and `why_wrong` empty strings `""` (or a brief reinforcement only if helpful).
+5. List concise `weak_topics` (short topic names from Wrong/Partial questions) to feed into future study planning.
+6. Output ONLY valid JSON matching the exact schema below.
+
+SCHEMA:
+{{
+  "overall_summary": "2-3 sentence assessment of performance and focus areas.",
+  "questions": [
+    {{
+      "number": 1,
+      "question": "Full or concise question text",
+      "user_answer": "Student's answer verbatim (or empty string if unanswered)",
+      "verdict": "Right" | "Wrong" | "Partial" | "Unanswered",
+      "correct_answer": "Required for Wrong/Partial — shown FIRST",
+      "why_wrong": "Required for Wrong/Partial — shown AFTER correct_answer",
+      "topic_hint": "Short topic tag"
+    }}
+  ],
+  "weak_topics": ["..."]
+}}
+
+EXAM TITLE: {exam_title}
+
+EXAM PAGE CONTENT:
+{page_text[:24000]}"""
+
