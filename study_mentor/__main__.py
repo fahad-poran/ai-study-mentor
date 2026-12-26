@@ -8,7 +8,12 @@ import sys
 from study_mentor.ai_client import AIClient
 from study_mentor.config import load_config
 from study_mentor.notion_client import NotionClient
-from study_mentor.runners import run_check_schema, run_daily, run_weekly
+from study_mentor.runners import (
+    run_check_schema,
+    run_daily,
+    run_grade_exams,
+    run_weekly,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -49,6 +54,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="Generate rollup without mutating Notion Mentor Memory.",
     )
 
+    grade_p = sub.add_parser(
+        "grade-exams",
+        help="Read Weekly Exams pages in Notion, grade answers with AI, and append feedback.",
+    )
+    grade_p.add_argument(
+        "--exam-id",
+        default="",
+        help="Optional Notion page ID of a single exam to grade.",
+    )
+    grade_p.add_argument(
+        "--all",
+        dest="include_all",
+        action="store_true",
+        help="Re-grade all exams even if they already have a Score.",
+    )
+    grade_p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print grading report without modifying Notion.",
+    )
+
     return parser
 
 
@@ -80,6 +106,15 @@ def main(argv: list[str] | None = None) -> int:
             config,
             notion,
             ai_client,
+            dry_run=args.dry_run,
+        )
+    if args.command == "grade-exams":
+        return run_grade_exams(
+            config,
+            notion,
+            ai_client,
+            exam_id=args.exam_id,
+            include_all=args.include_all,
             dry_run=args.dry_run,
         )
 

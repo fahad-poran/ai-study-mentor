@@ -237,6 +237,70 @@ class NotionClient:
                     )
         self.append_blocks(page_id, blocks)
 
+    def fetch_page_blocks(
+        self, page_id: str, *, max_depth: int = 3
+    ) -> list[dict[str, Any]]:
+        """Fetch paginated child blocks recursively (for toggles, callouts, nested lists)."""
+        results: list[dict[str, Any]] = []
+        next_cursor: str | None = None
+        while True:
+            url = f"{BASE_URL}/blocks/{page_id}/children?page_size=100"
+            if next_cursor:
+                url += f"&start_cursor={next_cursor}"
+            status, body = http_json_request(
+                "GET",
+                url,
+                headers=self._headers(),
+                timeout=30,
+            )
+            if status != 200:
+                raise RuntimeError(
+                    f"Notion GET /blocks/{page_id}/children failed (HTTP {status}): {body[:400]}"
+                )
+            data = json.loads(body)
+            batch = data.get("results") or []
+            for blk in batch:
+                if max_depth > 0 and blk.get("has_children") and blk.get("id"):
+                    blk["_children"] = self.fetch_page_blocks(
+                        blk["id"], max_depth=max_depth - 1
+                    )
+                results.append(blk)
+            if not data.get("has_more"):
+                break
+            next_cursor = data.get("next_cursor")
+            if not next_cursor:
+                break
+        return results
+
+    def replace_or_append_grading_section(
+        self,
+        page_id: str,
+        blocks: list[dict[str, Any]],
+        *,
+        marker_heading: str = "AI Grading Report",
+    ) -> None:
+        """Replace only the bottom grading section from marker_heading onward, preserving user Q&A."""
+        top_blocks = self.fetch_page_blocks(page_id, max_depth=0)
+        marker_index: int | None = None
+        target = marker_heading.strip().lower()
+        for idx, blk in enumerate(top_blocks):
+            if blk.get("type") in ("heading_1", "heading_2", "heading_3"):
+                text = _block_plain_text(blk).strip().lower()
+                if text == target:
+                    marker_index = idx
+                    break
+        if marker_index is not None:
+            for blk in top_blocks[marker_index:]:
+                blk_id = blk.get("id")
+                if blk_id:
+                    http_json_request(
+                        "DELETE",
+                        f"{BASE_URL}/blocks/{blk_id}",
+                        headers=self._headers(),
+                        timeout=30,
+                    )
+        self.append_blocks(page_id, blocks)
+
     # -----------------------------------------------------------------------
     # Schema Validation & Auto-Detection
     # -----------------------------------------------------------------------
@@ -609,6 +673,46 @@ class NotionClient:
         page = self.create_page(db_id, props)
         return page["id"]
 
+    def update_weekly_exam_grade(
+        self,
+        db_id: str,
+        page_id: str,
+        *,
+        score: float,
+        result: str,
+        weak_topics: list[str],
+    ) -> None:
+        """Update Score, Result, and Weak topics on a Weekly Exams row matching existing DB property types."""
+        db_schema = self.get_database(db_id).get("properties") or {}
+        props: dict[str, Any] = {}
+
+        score_prop = db_schema.get("Score") or {}
+        if score_prop.get("type") == "number":
+            props["Score"] = {"number": score}
+
+        result_prop = db_schema.get("Result") or {}
+        if result_prop.get("type") == "select":
+            props["Result"] = {"select": {"name": result}}
+        elif result_prop.get("type") == "rich_text":
+            props["Result"] = {
+                "rich_text": [{"text": {"content": result[:2000]}}]
+            }
+
+        weak_prop = db_schema.get("Weak topics") or {}
+        if weak_topics:
+            cleaned = [w.strip()[:100] for w in weak_topics if w.strip()][:10]
+            if weak_prop.get("type") == "multi_select":
+                props["Weak topics"] = {
+                    "multi_select": [{"name": w} for w in cleaned]
+                }
+            elif weak_prop.get("type") == "rich_text":
+                props["Weak topics"] = {
+                    "rich_text": [{"text": {"content": ", ".join(cleaned)[:2000]}}]
+                }
+
+        if props:
+            self.update_page(page_id, props)
+
 
 # ---------------------------------------------------------------------------
 # Notion Property Extraction Helpers
@@ -737,3 +841,73 @@ def _get_multi_select_or_text(props: dict[str, Any], name: str) -> list[str]:
         text = _get_rich_text(props, name)
         return [part.strip() for part in text.split(",") if part.strip()]
     return []
+
+
+def _block_plain_text(block: dict[str, Any]) -> str:
+    btype = block.get("type", "")
+    data = block.get(btype) or {}
+    rich = data.get("rich_text") or []
+    return "".join(part.get("plain_text", "") for part in rich).strip()
+
+
+def extract_blocks_text(
+    blocks: list[dict[str, Any]],
+    *,
+    stop_at_heading: str = "AI Grading Report",
+    _indent: int = 0,
+) -> str:
+    """Flatten Notion blocks (including nested _children) into readable Markdown-like text."""
+    lines: list[str] = []
+    prefix = "  " * _indent
+    stop_target = stop_at_heading.strip().lower() if stop_at_heading else ""
+
+    for blk in blocks:
+        btype = blk.get("type", "")
+        text = _block_plain_text(blk)
+
+        if (
+            _indent == 0
+            and stop_target
+            and btype in ("heading_1", "heading_2", "heading_3")
+            and text.strip().lower() == stop_target
+        ):
+            break
+
+        if btype == "heading_1" and text:
+            lines.append(f"{prefix}# {text}")
+        elif btype == "heading_2" and text:
+            lines.append(f"{prefix}## {text}")
+        elif btype == "heading_3" and text:
+            lines.append(f"{prefix}### {text}")
+        elif btype == "to_do":
+            checked = bool((blk.get("to_do") or {}).get("checked"))
+            box = "[x]" if checked else "[ ]"
+            lines.append(f"{prefix}- {box} {text}")
+        elif btype == "bulleted_list_item":
+            lines.append(f"{prefix}- {text}")
+        elif btype == "numbered_list_item":
+            lines.append(f"{prefix}1. {text}")
+        elif btype == "quote" and text:
+            lines.append(f"{prefix}> {text}")
+        elif btype == "callout" and text:
+            lines.append(f"{prefix}[Callout] {text}")
+        elif btype == "toggle" and text:
+            lines.append(f"{prefix}[Toggle] {text}")
+        elif btype == "code" and text:
+            lang = (blk.get("code") or {}).get("language", "")
+            lines.append(f"{prefix}```{lang}\n{text}\n```")
+        elif btype == "divider":
+            lines.append(f"{prefix}---")
+        elif text:
+            lines.append(f"{prefix}{text}")
+
+        children = blk.get("_children") or []
+        if children:
+            child_text = extract_blocks_text(
+                children, stop_at_heading="", _indent=_indent + 1
+            )
+            if child_text:
+                lines.append(child_text)
+
+    return "\n".join(lines).strip()
+

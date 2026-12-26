@@ -1,0 +1,106 @@
+name: Grade Weekly Exams (AI)
+
+on:
+  workflow_dispatch:
+    inputs:
+      exam_id:
+        description: "Optional Notion Exam page ID (leave empty to grade ungraded exams)"
+        required: false
+        default: ""
+        type: string
+      grade_all:
+        description: "Re-grade all exams (even those that already have a Score)"
+        required: false
+        default: false
+        type: boolean
+      dry_run:
+        description: "Dry run only (print grading report without mutating Notion)"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: grade-weekly-exams
+  cancel-in-progress: false
+
+permissions:
+  issues: write
+
+jobs:
+  grade-exams:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run AI Exam Grader
+        env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          NOTION_TOPICS_DB_ID: ${{ secrets.NOTION_TOPICS_DB_ID }}
+          NOTION_MODULES_DB_ID: ${{ secrets.NOTION_MODULES_DB_ID }}
+          NOTION_SESSIONS_DB_ID: ${{ secrets.NOTION_SESSIONS_DB_ID }}
+          NOTION_FLASHCARDS_DB_ID: ${{ secrets.NOTION_FLASHCARDS_DB_ID }}
+          NOTION_EXAMS_DB_ID: ${{ secrets.NOTION_EXAMS_DB_ID }}
+          NOTION_MENTOR_LOGS_DB_ID: ${{ secrets.NOTION_MENTOR_LOGS_DB_ID }}
+          NOTION_MENTOR_MEMORY_DB_ID: ${{ secrets.NOTION_MENTOR_MEMORY_DB_ID }}
+          AI_PROVIDER: ${{ vars.AI_PROVIDER || 'gemini' }}
+          AI_MODEL: ${{ vars.AI_MODEL || 'gemini-3-flash-preview' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          MENTOR_TIMEZONE: ${{ vars.MENTOR_TIMEZONE || 'Asia/Dhaka' }}
+        run: |
+          ARGS=()
+          if [ -n "${{ inputs.exam_id }}" ]; then
+            ARGS+=(--exam-id "${{ inputs.exam_id }}")
+          fi
+          if [ "${{ inputs.grade_all }}" = "true" ]; then
+            ARGS+=(--all)
+          fi
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          python3 -m study_mentor grade-exams "${ARGS[@]}" | tee /tmp/grade_out.txt
+
+      - name: Send GitHub Mobile notification
+        if: success() && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh label create mentor-digest --color 1D76DB --force -R "${GITHUB_REPOSITORY}"
+          ISSUE_NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state open --label mentor-digest --limit 1 --json number --jq '.[0].number // empty')
+          if [ -z "${ISSUE_NUM}" ]; then
+            ISSUE_URL=$(gh issue create -R "${GITHUB_REPOSITORY}" \
+              --title "🧠 Daily AI Study Mentor Notifications" \
+              --label mentor-digest \
+              --body "Pinned digest thread for daily CS Mastery HQ Study Mentor push notifications.")
+            ISSUE_NUM="${ISSUE_URL##*/}"
+          fi
+          SUMMARY=$(grep '^\[Done\]' /tmp/grade_out.txt || tail -n 1 /tmp/grade_out.txt)
+          printf "📝 @%s **AI Exam Grading Complete**\n\n%s\n" "${GITHUB_REPOSITORY_OWNER}" "${SUMMARY}" > /tmp/grade_comment.md
+          gh issue comment "${ISSUE_NUM}" -R "${GITHUB_REPOSITORY}" --body-file /tmp/grade_comment.md
+
+      - name: Notify on workflow failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh label create mentor-digest --color 1D76DB --force -R "${GITHUB_REPOSITORY}"
+          ISSUE_NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state open --label mentor-digest --limit 1 --json number --jq '.[0].number // empty')
+          if [ -z "${ISSUE_NUM}" ]; then
+            ISSUE_URL=$(gh issue create -R "${GITHUB_REPOSITORY}" \
+              --title "🧠 Daily AI Study Mentor Notifications" \
+              --label mentor-digest \
+              --body "Pinned digest thread for daily CS Mastery HQ Study Mentor push notifications.")
+            ISSUE_NUM="${ISSUE_URL##*/}"
+          fi
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          printf "⚠️ @%s AI Exam Grading workflow **failed**.\n\nInspect logs: %s\n" "${GITHUB_REPOSITORY_OWNER}" "${RUN_URL}" > /tmp/grade_fail.md
+          gh issue comment "${ISSUE_NUM}" -R "${GITHUB_REPOSITORY}" --body-file /tmp/grade_fail.md
