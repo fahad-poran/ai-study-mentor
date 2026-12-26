@@ -253,6 +253,9 @@ def run_daily(
             (e for e in exams if e.status.lower() != "done"), None
         )
 
+    topics_by_id = {t.id: t for t in topics}
+    modules_by_id = {m.id: m for m in modules}
+
     blocks = render_briefing_blocks(
         run_date=today,
         mode_label=mode_label,
@@ -261,6 +264,9 @@ def run_daily(
         plan=plan,
         due_flashcards=due_cards,
         exam_today=exam_today,
+        topics_by_id=topics_by_id,
+        modules_by_id=modules_by_id,
+        missed_topics=missed_topics,
     )
     md_output = render_briefing_markdown(
         run_date=today,
@@ -270,6 +276,9 @@ def run_daily(
         plan=plan,
         due_flashcards=due_cards,
         exam_today=exam_today,
+        topics_by_id=topics_by_id,
+        modules_by_id=modules_by_id,
+        missed_topics=missed_topics,
     )
 
     if dry_run:
@@ -281,7 +290,6 @@ def run_daily(
         return 0
 
     # 6. Persist mutations to Notion
-    topics_by_id = {t.id: t for t in topics}
     for sel in plan.selected_topics:
         notion.update_topic_schedule(
             sel.topic_id,
