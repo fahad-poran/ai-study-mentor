@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, field_validator
 class TopicItem(BaseModel):
     id: str
     title: str
+    url: str = ""
     block: str = ""
     track: str = "General"
     status: str = "Not started"
@@ -35,6 +36,7 @@ class TopicItem(BaseModel):
 class ModuleItem(BaseModel):
     id: str
     title: str
+    url: str = ""
     topic_count: int = 0
     missed_topics: int = 0
     start_date: date | None = None
@@ -55,6 +57,7 @@ class FlashcardItem(BaseModel):
     id: str
     front: str
     back: str
+    url: str = ""
     box: int = Field(default=1, ge=1)
     last_reviewed: date | None = None
     topic_ids: list[str] = Field(default_factory=list)
@@ -63,6 +66,7 @@ class FlashcardItem(BaseModel):
 class WeeklyExamItem(BaseModel):
     id: str
     title: str
+    url: str = ""
     week_of: date | None = None
     status: str = "Not started"
     score: float | None = None

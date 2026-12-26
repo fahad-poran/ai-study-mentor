@@ -331,6 +331,7 @@ class NotionClient:
                 TopicItem(
                     id=page["id"],
                     title=_get_title(props, "Topic") or _get_any_title(props),
+                    url=page.get("url", "") or "",
                     block=_get_select(props, "Block"),
                     track=_get_select(props, "Track") or "General",
                     status=status_val,
@@ -361,6 +362,7 @@ class NotionClient:
                 ModuleItem(
                     id=page["id"],
                     title=title,
+                    url=page.get("url", "") or "",
                     topic_count=_get_number_int(props, "Topic count", default=0),
                     missed_topics=_get_number_int(props, "Missed topics", default=0),
                     start_date=_get_date(props, "Start"),
@@ -419,6 +421,7 @@ class NotionClient:
                     or _get_rich_text(props, "Front")
                     or _get_any_title(props),
                     back=_get_rich_text(props, "Back"),
+                    url=page.get("url", "") or "",
                     box=max(1, _get_number_int(props, "Box", default=1)),
                     last_reviewed=_get_date(props, "Last reviewed"),
                     topic_ids=_get_relation_ids(props, "Topic"),
@@ -435,6 +438,7 @@ class NotionClient:
                 WeeklyExamItem(
                     id=page["id"],
                     title=_get_title(props, "Exam") or _get_any_title(props),
+                    url=page.get("url", "") or "",
                     week_of=_get_date(props, "Week of"),
                     status=_get_status_or_select(props, "Status") or "Not started",
                     score=_get_number_float(props, "Score"),
