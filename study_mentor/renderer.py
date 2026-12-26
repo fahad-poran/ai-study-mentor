@@ -138,17 +138,20 @@ def _find_topic_by_title(
 def _topic_meta_parts(
     topic: TopicItem | None,
     modules_by_id: dict[str, ModuleItem],
+    *,
+    include_module: bool = True,
 ) -> list[dict[str, Any]]:
-    """Return Notion rich_text fragments for a topic's parent Chapter/Module and Source URL."""
+    """Return Notion rich_text fragments for a topic's optional parent Chapter/Module and Source URL."""
     parts: list[dict[str, Any]] = []
     if not topic:
         return parts
 
-    module = modules_by_id.get(topic.module_id or "") if topic.module_id else None
-    if module:
-        mod_url = _notion_page_url(module.id, module.url)
-        parts.append(_rich_text(" · Chapter: ", color="gray"))
-        parts.append(_link_text(module.title, mod_url, color="gray"))
+    if include_module:
+        module = modules_by_id.get(topic.module_id or "") if topic.module_id else None
+        if module:
+            mod_url = _notion_page_url(module.id, module.url)
+            parts.append(_rich_text(" · Chapter: ", color="gray"))
+            parts.append(_link_text(module.title, mod_url, color="gray"))
 
     source = (topic.source or "").strip()
     if source.startswith(("http://", "https://")):
@@ -160,14 +163,17 @@ def _topic_meta_parts(
 def _topic_meta_md(
     topic: TopicItem | None,
     modules_by_id: dict[str, ModuleItem],
+    *,
+    include_module: bool = True,
 ) -> str:
-    """Return Markdown fragments for a topic's parent Chapter/Module and Source URL."""
+    """Return Markdown fragments for a topic's optional parent Chapter/Module and Source URL."""
     if not topic:
         return ""
     bits: list[str] = []
-    module = modules_by_id.get(topic.module_id or "") if topic.module_id else None
-    if module:
-        bits.append(f"Chapter: {_md_link(module.title, _notion_page_url(module.id, module.url))}")
+    if include_module:
+        module = modules_by_id.get(topic.module_id or "") if topic.module_id else None
+        if module:
+            bits.append(f"Chapter: {_md_link(module.title, _notion_page_url(module.id, module.url))}")
     source = (topic.source or "").strip()
     if source.startswith(("http://", "https://")):
         bits.append(_md_link("Source", source))
@@ -251,7 +257,7 @@ def render_briefing_blocks(
                     f" ({missed.effort_points} pts) — Status: {missed.status} | Mastery: {missed.mastery} | Rescheduled: {missed.times_rescheduled}x"
                 ),
             ]
-            parts.extend(_topic_meta_parts(missed, m_map))
+            parts.extend(_topic_meta_parts(missed, m_map, include_module=False))
             blocks.append(_bullet_parts(parts))
     else:
         blocks.append(_paragraph("No missed topics from yesterday's sprint."))
@@ -268,7 +274,7 @@ def render_briefing_blocks(
                     f" (rescheduled {iv.times_rescheduled}x): {iv.diagnosis} → 15m Micro-task: {iv.micro_task_15m}"
                 ),
             ]
-            parts.extend(_topic_meta_parts(topic, m_map))
+            parts.extend(_topic_meta_parts(topic, m_map, include_module=False))
             blocks.append(_bullet_parts(parts))
 
     if plan.reschedule_decisions:
@@ -281,7 +287,7 @@ def render_briefing_blocks(
                 _link_text(label, topic_url, bold=True),
                 _rich_text(f": Moved to {res.new_scheduled_date} — {res.reason}"),
             ]
-            parts.extend(_topic_meta_parts(topic, m_map))
+            parts.extend(_topic_meta_parts(topic, m_map, include_module=False))
             blocks.append(_bullet_parts(parts))
 
     blocks.append(_heading_2(f"6. Filtered Flashcard Queue ({len(due_flashcards)} due)"))
@@ -378,7 +384,7 @@ def render_briefing_markdown(
     if left_over:
         for missed in left_over:
             missed_link = _md_link(missed.title, _notion_page_url(missed.id, missed.url))
-            meta = _topic_meta_md(missed, m_map)
+            meta = _topic_meta_md(missed, m_map, include_module=False)
             lines.append(
                 f"- ⚠️ {missed_link} ({missed.effort_points} pts) — Status: {missed.status} | Mastery: {missed.mastery} | Rescheduled: {missed.times_rescheduled}x{meta}"
             )
@@ -391,7 +397,7 @@ def render_briefing_markdown(
         for iv in plan.interventions:
             topic = t_map.get(iv.topic_id)
             topic_link = _md_link(iv.title, _notion_page_url(iv.topic_id, topic.url if topic else ""))
-            meta = _topic_meta_md(topic, m_map)
+            meta = _topic_meta_md(topic, m_map, include_module=False)
             lines.append(
                 f"- **{topic_link}** ({iv.times_rescheduled}x): {iv.diagnosis} | 15m Micro-task: {iv.micro_task_15m}{meta}"
             )
@@ -403,7 +409,7 @@ def render_briefing_markdown(
             topic = t_map.get(res.topic_id)
             label = topic.title if topic else f"{res.topic_id[:8]}…"
             topic_link = _md_link(label, _notion_page_url(res.topic_id, topic.url if topic else ""))
-            meta = _topic_meta_md(topic, m_map)
+            meta = _topic_meta_md(topic, m_map, include_module=False)
             lines.append(
                 f"- {topic_link}: Moved to {res.new_scheduled_date} — {res.reason}{meta}"
             )

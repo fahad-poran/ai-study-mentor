@@ -298,3 +298,13 @@ def test_renderer_includes_clickable_links_and_left_over_section() -> None:
     assert f"[{card.front}]({card.url})" in md
     assert f"[{exam.title}]({exam.url})" in md
     assert "Rescheduled: 1x" in md
+
+    # Missed topics section must link to the topic itself, not append the parent Module link
+    missed_section = md.split("## Left Over From Yesterday (Missed Topics)")[1].split("## ")[0]
+    assert f"[{t_missed.title}]({t_missed.url})" in missed_section
+    assert mod.url not in missed_section
+    assert "Chapter:" not in missed_section
+
+    # Today's Sprint still includes the parent Module link
+    sprint_section = md.split("## Today's Sprint (Chapters & Topics to Read)")[1].split("## ")[0]
+    assert f"[{mod.title}]({mod.url})" in sprint_section
